@@ -1,0 +1,82 @@
+#include <Servo.h>
+
+Servo panServo;
+Servo tiltServo;
+
+const int PAN_PIN = 10;
+const int TILT_PIN = 11;
+
+const int MIN_US = 500;
+const int MAX_US = 2500;
+const int MID_US = 1500;
+
+// Continuous motion settings (adjust to tune speed and smoothness)
+const float maxSpeedUsPerMs = 5.0;   // peak pulse-width speed (us per ms)
+const int stepIntervalMs = 8;        // loop update period (ms)
+
+struct AxisMotion {
+  Servo *servo;
+  int currentUs;
+  int startUs;
+  int targetUs;
+  int minUs;
+  int maxUs;
+  bool forward;
+};
+
+AxisMotion panAxis  = { &panServo,  MID_US, MID_US, MAX_US, MIN_US, MAX_US, true };
+AxisMotion tiltAxis = { &tiltServo, MID_US, MID_US, MIN_US, MIN_US, MAX_US, false };
+
+void updateAxis(AxisMotion &axis) {
+  long totalDist = labs((long)axis.targetUs - (long)axis.startUs);
+  long traveled  = labs((long)axis.currentUs - (long)axis.startUs);
+  long remaining = labs((long)axis.targetUs - (long)axis.currentUs);
+
+  // When target is reached, immediately reverse direction for continuous travel
+  if (remaining <= 2) {
+    axis.currentUs = axis.targetUs;
+    axis.servo->writeMicroseconds(axis.currentUs);
+    axis.startUs = axis.currentUs;
+    axis.forward = !axis.forward;
+    axis.targetUs = axis.forward ? axis.maxUs : axis.minUs;
+    return;
+  }
+
+  // Ease-in over first 25% of span, ease-out over last 25% of span
+  long rampDist = max(1L, totalDist / 4);
+  long decelStart = totalDist - rampDist;
+
+  float speedFactor = 1.0f;
+  if (traveled < rampDist) {
+    speedFactor = 0.25f + 0.75f * ((float)traveled / (float)rampDist);
+  } else if (traveled > decelStart) {
+    speedFactor = 0.25f + 0.75f * ((float)remaining / (float)rampDist);
+  }
+
+  float stepUs = maxSpeedUsPerMs * speedFactor * stepIntervalMs;
+  if (stepUs < 1.0f) stepUs = 1.0f;
+  if (stepUs > (float)remaining) stepUs = (float)remaining;
+
+  int dir = (axis.targetUs > axis.currentUs) ? 1 : -1;
+  axis.currentUs += dir * (int)round(stepUs);
+  axis.currentUs = constrain(axis.currentUs, axis.minUs, axis.maxUs);
+  axis.servo->writeMicroseconds(axis.currentUs);
+}
+
+void setup() {
+  Serial.begin(9600);
+  panServo.attach(PAN_PIN, MIN_US, MAX_US);
+  tiltServo.attach(TILT_PIN, MIN_US, MAX_US);
+
+  panServo.writeMicroseconds(MID_US);
+  tiltServo.writeMicroseconds(MID_US);
+  delay(400);
+
+  Serial.println("Continuous Pan & Tilt motion started...");
+}
+
+void loop() {
+  updateAxis(panAxis);
+  updateAxis(tiltAxis);
+  delay(stepIntervalMs);
+}
